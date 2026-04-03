@@ -89,7 +89,176 @@ flowchart LR
     Gov --> Timelock[Timelock类合约]
 ```
 
+上图侧重**角色与模块归属**；下面补充**分层视图**、**合约间依赖**与**典型交互路径**（与源码调用链一致）。
 
+### 2.1.1 分层整体架构图
+
+自上而下：**谁发起请求 → 谁编排 → 谁持币记账 → 价格从哪来 → 代币凭证**。
+
+```mermaid
+flowchart TB
+    subgraph L1[用户与自动化]
+        U[交易者 / LP]
+        K[Keeper / 清算人]
+    end
+
+    subgraph L2[入口与编排]
+        R[Router<br/>同步 swap / 加减仓]
+        PR[PositionRouter<br/>延迟请求 → 执行]
+        OB[OrderBook<br/>限价 / 触发单]
+        PM[PositionManager<br/>与 OrderBook 协作执行]
+        BM[BlpManager<br/>LP 增减流动性]
+    end
+
+    subgraph L3[核心状态机]
+        V[Vault<br/>资产 / 仓位 / 费用 / 资金费]
+        VU[VaultUtils<br/>清算 / 费率 / 资金费公式]
+    end
+
+    subgraph L4[价格]
+        VPF[VaultPriceFeed]
+        CL[主预言机<br/>如 Chainlink]
+        FP[次价格<br/>如 FastPriceFeed]
+    end
+
+    subgraph L5[代币]
+        USDB[USDB]
+        BLP[BLP]
+    end
+
+    U --> R
+    U --> PR
+    U --> OB
+    U --> BM
+    K --> PR
+    K --> OB
+    R --> V
+    PR --> R
+    OB --> R
+    OB --> V
+    PM --> OB
+    BM --> V
+    V --> VU
+    V --> VPF
+    VPF --> CL
+    VPF --> FP
+    V --> USDB
+    BM --> BLP
+```
+
+说明：`PositionRouter` 继承 `BasePositionManager`，执行加减仓时通过 **`IRouter.pluginIncreasePosition` / `pluginDecreasePosition`** 调用 `Router`，再由 `Router` 调 `Vault`（见 `[BasePositionManager.sol](contracts/core/BasePositionManager.sol)`）；`swap` 路径上也可直接 **`IVault.swap`**（同文件 `_vaultSwap`）。
+
+### 2.1.2 核心合约依赖关系（数据与控制流）
+
+```mermaid
+flowchart LR
+    subgraph entry[入口层]
+        Router
+        PositionRouter
+        OrderBook
+        BlpManager
+    end
+
+    V[Vault]
+
+    subgraph helpers[辅助]
+        VaultUtils
+        VaultPriceFeed
+        ShortsTracker
+    end
+
+    USDB[(USDB)]
+
+    Router --> V
+    PositionRouter --> Router
+    PositionRouter --> V
+    OrderBook --> Router
+    OrderBook --> V
+    BlpManager --> V
+
+    V --> VaultUtils
+    V --> VaultPriceFeed
+    V -. 可选更新/读取 .-> ShortsTracker
+    V --> USDB
+```
+
+- **实线**：主调用链；`PositionRouter` 对仓位变更**优先经 Router 插件入口**，对 `path` 上换币可直调 `Vault.swap`。
+- **ShortsTracker**：与全局空头数据协同，非每笔交易必经（虚线表示弱耦合）。
+
+### 2.1.3 交互逻辑图：四条典型路径
+
+#### A. 同步路径（用户 → Router → Vault）
+
+用户在同一笔交易内完成：**授权 Router → 代币转入 Vault → 立即 swap 或加减仓**。适合接受当前价、无需延迟的场景。
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Router
+    participant Vault
+    participant Feed as VaultPriceFeed
+
+    User->>Router: swap / increasePosition / decreasePosition
+    Router->>Vault: transferFrom 用户代币入金库
+    Router->>Vault: swap / increasePosition / decreasePosition
+    Vault->>Feed: getMinPrice / getMaxPrice
+    Vault->>Vault: 更新 pool / 仓位 / 费用
+    Vault-->>User: 转出代币或完成仓位记账
+```
+
+#### B. 延迟路径（PositionRouter：创建请求 → Keeper 执行）
+
+用户先创建 **Increase/Decrease** 请求并支付 **`executionFee`**；Keeper 在 **延迟与 acceptablePrice** 满足后执行。内部通过 **`Router.plugin*`** 调 **`Vault`**（执行前 `BasePositionManager` 可能经 **Timelock.enableLeverage** 打开杠杆开关，见源码）。
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant PR as PositionRouter
+    participant K as Keeper
+    participant Router
+    participant Vault
+
+    User->>PR: createIncreasePosition / createDecreasePosition
+    PR->>PR: 落库请求 + 收取 executionFee
+    Note over PR: 等待 minBlockDelay / minTimeDelayPublic 等
+
+    K->>PR: executeIncreasePosition / executeDecreasePosition
+    PR->>Vault: 可能先 swap（path）等
+    PR->>Router: pluginIncreasePosition / pluginDecreasePosition
+    Router->>Vault: increasePosition / decreasePosition
+    Vault-->>User: 仓位更新 / 抵押转出
+```
+
+#### C. 限价路径（OrderBook：挂单 → Keeper 执行）
+
+用户设置 **触发价、执行费**；Keeper 在条件满足时 **`execute*`**，订单合约再调用 **`Router` / `Vault`** 完成成交（见 `[OrderBook.sol](contracts/core/OrderBook.sol)` 注释：*由 keeper 在条件满足时执行并调用 Router/Vault*）。
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant OB as OrderBook
+    participant K as Keeper
+    participant Router
+    participant Vault
+
+    User->>OB: 创建 Increase / Decrease / Swap 等订单
+    K->>OB: execute*（触发价与余额等满足）
+    OB->>Router: 转入代币 + 调用 swap / 插件加减仓
+    OB->>Vault: 部分路径直接调 Vault
+    Vault-->>User: 成交 / 仓位变化
+```
+
+#### D. LP 路径（BlpManager → Vault ↔ BLP）
+
+流动性提供者通过 **BlpManager** 增减流动性，Vault 更新 **AUM/池子**，用户持有 **BLP** 份额；与交易侧盈亏在同一 **Vault** 内对冲记账。
+
+```mermaid
+flowchart LR
+    LP[LP] --> BM[BlpManager]
+    BM --> V[Vault<br/>addLiquidity / removeLiquidity]
+    BM --> BLP[(BLP 份额)]
+    V --> AUM[池子 AUM / 权重负债]
+```
 
 ### 2.2 目录速览（`contracts/`）
 
