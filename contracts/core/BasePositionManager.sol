@@ -19,6 +19,8 @@ import "../peripherals/interfaces/ITimelock.sol";
 
 import "../referrals/interfaces/IReferralStorage.sol";
 
+/// @title BasePositionManager — PositionRouter / OrderBook 共享逻辑
+/// @notice 封装经 `router` 调用 `vault` 的加减仓、滑点与推荐关联等公共代码
 contract BasePositionManager is IBasePositionManager, ReentrancyGuard, Governable {
     using SafeMath for uint256;
     using SafeERC20 for IERC20;

@@ -11,6 +11,8 @@ import "../access/Governable.sol";
 
 pragma solidity 0.6.12;
 
+/// @title FastPriceFeed — 次价格源（快速更新与 Chainlink 对齐）
+/// @notice 与 VaultPriceFeed 的 `secondaryPriceFeed` 配合，含累积 delta、最大延迟与点差策略
 contract FastPriceFeed is ISecondaryPriceFeed, IFastPriceFeed, Governable {
     using SafeMath for uint256;
 

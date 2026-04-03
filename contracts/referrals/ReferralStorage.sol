@@ -9,6 +9,8 @@ import "../peripherals/interfaces/ITimelock.sol";
 
 import "./interfaces/IReferralStorage.sol";
 
+/// @title ReferralStorage — 推荐码与分层返佣参数
+/// @notice 存储 code 归属、交易者绑定码与 tier；写操作由 handler 或治理执行
 contract ReferralStorage is Governable, IReferralStorage {
     using SafeMath for uint256;
 

@@ -9,7 +9,10 @@ import "./interfaces/IPositionRouter.sol";
 import "../peripherals/interfaces/ITimelock.sol";
 import "./BasePositionManager.sol";
 
+/// @title PositionRouter — 延迟执行的加减仓请求
+/// @notice 用户创建请求并由 `isPositionKeeper` 在满足延迟与 `acceptablePrice` 条件下执行，减少过时价成交风险
 contract PositionRouter is BasePositionManager, IPositionRouter {
+    /// @dev 加仓请求：path 将 `amountIn` 换入抵押品后再由 Vault 加仓
     struct IncreasePositionRequest {
         address account;
         address[] path;
@@ -18,13 +21,14 @@ contract PositionRouter is BasePositionManager, IPositionRouter {
         uint256 minOut;
         uint256 sizeDelta;
         bool isLong;
-        uint256 acceptablePrice;
-        uint256 executionFee;
+        uint256 acceptablePrice; // 执行时价格须优于该阈值
+        uint256 executionFee; // 支付给 keeper 的 gas 补偿
         uint256 blockNumber;
         uint256 blockTime;
         bool hasCollateralInETH;
     }
 
+    /// @dev 减仓请求：可部分减少抵押与名义或全额平仓
     struct DecreasePositionRequest {
         address account;
         address[] path;

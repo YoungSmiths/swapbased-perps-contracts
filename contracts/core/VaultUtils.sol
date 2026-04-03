@@ -9,6 +9,8 @@ import "./interfaces/IVaultUtils.sol";
 
 import "../access/Governable.sol";
 
+/// @title VaultUtils — 清算判定与费率辅助
+/// @notice 从 Vault 读取仓位并计算是否可清算、资金费与仓位费；`validateLiquidation` 第一返回值：0=健康，非0=需处理（2=杠杆超限宜减仓）
 contract VaultUtils is IVaultUtils, Governable {
     using SafeMath for uint256;
 
@@ -88,6 +90,8 @@ contract VaultUtils is IVaultUtils, Governable {
         return position;
     }
 
+    /// @return state 0=不可清算；1=亏损/费用/清算费导致可清算；2=超过 maxLeverage 但仍有余额（由 Vault 选择减仓而非没收）
+    /// @return marginFees 预估应从抵押中扣除的仓位费+资金费（USD 精度体系）
     function validateLiquidation(
         address _account,
         address _collateralToken,

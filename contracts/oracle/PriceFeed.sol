@@ -4,6 +4,8 @@ pragma solidity 0.6.12;
 
 import "./interfaces/IPriceFeed.sol";
 
+/// @title PriceFeed — Chainlink 聚合价封装（测试/适配层）
+/// @notice 实现 `IPriceFeed`，供 VaultPriceFeed 映射为某代币主预言机数据源
 contract PriceFeed is IPriceFeed {
     int256 public answer;
     uint80 public roundId;

@@ -11,6 +11,8 @@ import "../tokens/interfaces/IWETH.sol";
 import "./interfaces/IVault.sol";
 import "./interfaces/IRouter.sol";
 
+/// @title Router — 用户入口与插件路由
+/// @notice 将代币从用户转入 `vault` 并调用 swap / 加减仓；`plugins` 经用户 `approvePlugin` 后可代其操作仓位与转账
 contract Router is IRouter {
     using SafeMath for uint256;
     using SafeERC20 for IERC20;
@@ -69,6 +71,7 @@ contract Router is IRouter {
         approvedPlugins[msg.sender][_plugin] = false;
     }
 
+    /// @notice 已授权插件从 `_account` 划转 ERC20（需 `approvedPlugins[_account][msg.sender]`）
     function pluginTransfer(
         address _token,
         address _account,

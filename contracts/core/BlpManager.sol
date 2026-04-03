@@ -12,6 +12,8 @@ import "../tokens/interfaces/IUSDB.sol";
 import "../tokens/interfaces/IMintable.sol";
 import "../access/Governable.sol";
 
+/// @title BlpManager — BLP 铸赎与流动性进出
+/// @notice 用户存入白名单代币增加 Vault 流动性并铸造 BLP，或销毁 BLP 赎回；含冷却与可选 `inPrivateMode` + handler
 contract BlpManager is ReentrancyGuard, Governable, IBlpManager {
     using SafeMath for uint256;
     using SafeERC20 for IERC20;

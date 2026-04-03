@@ -12,18 +12,21 @@ import "./interfaces/IVault.sol";
 import "./interfaces/IVaultUtils.sol";
 import "./interfaces/IVaultPriceFeed.sol";
 
+/// @title Vault — 永续与现货流动性核心合约
+/// @notice 集中持有白名单资产、记录仓位与 USDB 负债、结算 swap 与杠杆盈亏；定价依赖 `priceFeed`（VaultPriceFeed）。加减仓仅允许通过 `router` / `approvedRouters` 发起的调用，以降低任意地址直接操纵仓位风险。
 contract Vault is ReentrancyGuard, IVault {
     using SafeMath for uint256;
     using SafeERC20 for IERC20;
 
+    /// @dev 单用户单方向单抵押品组合下的聚合仓位（键见 `getPositionKey`）
     struct Position {
-        uint256 size;
-        uint256 collateral;
-        uint256 averagePrice;
-        uint256 entryFundingRate;
-        uint256 reserveAmount;
-        int256 realisedPnl;
-        uint256 lastIncreasedTime;
+        uint256 size; // 名义规模（USD 记账维度，与 token 精度换算配套使用）
+        uint256 collateral; // 抵押品折算后的 USD 价值
+        uint256 averagePrice; // 开仓/加仓加权均价（PRICE_PRECISION）
+        uint256 entryFundingRate; // 开仓时 collateralToken 上的累计资金费率快照
+        uint256 reserveAmount; // 为兑付潜在盈利在池内预留的抵押代币数量
+        int256 realisedPnl; // 已实现盈亏（结算过程中更新）
+        uint256 lastIncreasedTime; // 上次加仓时间，用于最小持仓盈利等逻辑
     }
 
     uint256 public constant BASIS_POINTS_DIVISOR = 10000;
@@ -452,6 +455,7 @@ contract Vault is ReentrancyGuard, IVault {
         emit DirectPoolDeposit(_token, tokenAmount);
     }
 
+    /// @notice 用白名单代币按预言机价「买入」并铸造 USDB；增加该代币池子规模与 `usdbAmounts` 负债记账
     function buyUSDB(address _token, address _receiver) external override nonReentrant returns (uint256) {
         _validateManager();
         _validate(whitelistedTokens[_token], 16);
@@ -484,6 +488,7 @@ contract Vault is ReentrancyGuard, IVault {
         return mintAmount;
     }
 
+    /// @notice 销毁 USDB 并按赎回逻辑从池子取出对应代币（卖出 USDB）
     function sellUSDB(address _token, address _receiver) external override nonReentrant returns (uint256) {
         _validateManager();
         _validate(whitelistedTokens[_token], 19);
@@ -520,6 +525,7 @@ contract Vault is ReentrancyGuard, IVault {
         return amountOut;
     }
 
+    /// @notice 在白名单资产间互换；`getMinPrice`/`getMaxPrice` 对用户取不利侧，并同步 `usdbAmounts` 与池子
     function swap(
         address _tokenIn,
         address _tokenOut,
@@ -569,6 +575,7 @@ contract Vault is ReentrancyGuard, IVault {
         return amountOutAfterFees;
     }
 
+    /// @notice 增加杠杆仓位：转入抵押、收取手续费与资金费、更新均价与 `reservedAmounts`；多头增加 `guaranteedUsd`
     function increasePosition(
         address _account,
         address _collateralToken,
@@ -643,6 +650,7 @@ contract Vault is ReentrancyGuard, IVault {
         emit UpdatePosition(key, position.size, position.collateral, position.averagePrice, position.entryFundingRate, position.reserveAmount, position.realisedPnl, price);
     }
 
+    /// @notice 减少仓位或平仓：释放 reserved、结算 PnL，向 `_receiver` 转出应得抵押代币
     function decreasePosition(
         address _account,
         address _collateralToken,
@@ -729,6 +737,7 @@ contract Vault is ReentrancyGuard, IVault {
         return 0;
     }
 
+    /// @notice 清算 unhealthy 仓位。`liquidationState==2` 时仅调用 `decreasePosition` 全平而非没收式清算。执行期间 `includeAmmPrice=false` 以防 AMM 价操纵清算
     function liquidatePosition(
         address _account,
         address _collateralToken,
@@ -790,7 +799,7 @@ contract Vault is ReentrancyGuard, IVault {
         includeAmmPrice = true;
     }
 
-    // validateLiquidation returns (state, fees)
+    /// @notice 委托 `VaultUtils.validateLiquidation`；返回 (清算状态, 预估 margin 费用)。状态 0=不可清算，非 0 可清算（2 表示杠杆超限需减仓）
     function validateLiquidation(
         address _account,
         address _collateralToken,
@@ -801,10 +810,12 @@ contract Vault is ReentrancyGuard, IVault {
         return vaultUtils.validateLiquidation(_account, _collateralToken, _indexToken, _isLong, _raise);
     }
 
+    /// @notice 对用户「买入/支付」侧不利的高价（含点差逻辑）
     function getMaxPrice(address _token) public view override returns (uint256) {
         return IVaultPriceFeed(priceFeed).getPrice(_token, true, includeAmmPrice, useSwapPricing);
     }
 
+    /// @notice 对用户「卖出/收回」侧不利的低价
     function getMinPrice(address _token) public view override returns (uint256) {
         return IVaultPriceFeed(priceFeed).getPrice(_token, false, includeAmmPrice, useSwapPricing);
     }
@@ -907,6 +918,7 @@ contract Vault is ReentrancyGuard, IVault {
         );
     }
 
+    /// @notice 仓位主键：账户 + 抵押代币 + 指数代币 + 方向，四元组唯一确定一条聚合仓位
     function getPositionKey(
         address _account,
         address _collateralToken,
@@ -916,6 +928,7 @@ contract Vault is ReentrancyGuard, IVault {
         return keccak256(abi.encodePacked(_account, _collateralToken, _indexToken, _isLong));
     }
 
+    /// @notice 按 `fundingInterval` 将 `getNextFundingRate` 累加到 `cumulativeFundingRates`（先经 VaultUtils 钩子）
     function updateCumulativeFundingRate(address _collateralToken, address _indexToken) public {
         bool shouldUpdate = vaultUtils.updateCumulativeFundingRate(_collateralToken, _indexToken);
         if (!shouldUpdate) {
@@ -938,6 +951,7 @@ contract Vault is ReentrancyGuard, IVault {
         emit UpdateFundingRate(_collateralToken, cumulativeFundingRates[_collateralToken]);
     }
 
+    /// @notice 下一时段资金费率增量：与 `reservedAmounts/poolAmounts`（利用率）及稳定币因子成正比
     function getNextFundingRate(address _token) public view override returns (uint256) {
         if (lastFundingTimes[_token].add(fundingInterval) > block.timestamp) {
             return 0;
@@ -953,6 +967,7 @@ contract Vault is ReentrancyGuard, IVault {
         return _fundingRateFactor.mul(reservedAmounts[_token]).mul(intervals).div(poolAmount);
     }
 
+    /// @notice 池子利用率：reservedAmounts / poolAmounts（按 FUNDING_RATE_PRECISION 缩放）
     function getUtilisation(address _token) public view returns (uint256) {
         uint256 poolAmount = poolAmounts[_token];
         if (poolAmount == 0) {

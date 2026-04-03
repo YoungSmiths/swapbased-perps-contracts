@@ -13,6 +13,8 @@ import "./interfaces/IRouter.sol";
 import "./interfaces/IVault.sol";
 import "./interfaces/IOrderBook.sol";
 
+/// @title OrderBook — 限价单与挂单执行
+/// @notice 用户创建 Increase/Decrease/Swap 等订单，由 keeper 在条件满足时执行并调用 Router/Vault
 contract OrderBook is ReentrancyGuard, IOrderBook {
     using SafeMath for uint256;
     using SafeERC20 for IERC20;

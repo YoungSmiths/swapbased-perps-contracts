@@ -5,6 +5,8 @@ pragma solidity 0.6.12;
 import "./interfaces/IUSDB.sol";
 import "./YieldToken.sol";
 
+/// @title USDB — Vault 负债记账稳定币
+/// @notice 仅 `vaults` 映射为 true 的地址可 mint/burn，与 Vault 池子负债联动
 contract USDB is YieldToken, IUSDB {
     mapping(address => bool) public vaults;
 

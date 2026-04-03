@@ -8,6 +8,8 @@ import "../access/Governable.sol";
 import "./interfaces/IShortsTracker.sol";
 import "./interfaces/IVault.sol";
 
+/// @title ShortsTracker — 全局空头均价辅助
+/// @notice 由 handler 在加减仓时更新 `globalShortAveragePrices`；需 `isGlobalShortDataReady` 才生效，配合 Vault 空头规模
 contract ShortsTracker is Governable, IShortsTracker {
     using SafeMath for uint256;
 

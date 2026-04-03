@@ -8,6 +8,8 @@ import "../oracle/interfaces/ISecondaryPriceFeed.sol";
 
 pragma solidity 0.6.12;
 
+/// @title VaultPriceFeed — Vault 统一喂价出口
+/// @notice 组合 Chainlink 主价与可选 `secondaryPriceFeed`（如 FastPrice）；含点差、稳定币严格上限与治理可调 `adjustment`
 contract VaultPriceFeed is IVaultPriceFeed {
     using SafeMath for uint256;
 
